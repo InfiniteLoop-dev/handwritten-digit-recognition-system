@@ -1,9 +1,40 @@
+# Python environments, bytecode and local settings
 .venv*/
-.idea/
+venv/
+env/
+.env
+.env.*
+!.env.example
+!.env.*.example
 __pycache__/
 *.py[cod]
+
+# Editor and OS metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local test and build output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+.ipynb_checkpoints/
+
+# MNIST downloads and generated arrays. Keep the two pretrained models
+# and training_history.csv so a clone can run inference offline.
 tmp/
 process/
+mnist.npz
+
+# Per-user recognition history and its temporary write file
 history.json
 history.json.tmp
-dist/
+history.json.bak
