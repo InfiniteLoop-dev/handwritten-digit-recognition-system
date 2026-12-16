@@ -35,6 +35,8 @@ class DigitPredictor:
         from preprocessing import preprocess_image
 
         try:
+            # Keras loading API (inference only):
+            # https://keras.io/api/models/model_saving_apis/model_saving_and_loading/
             model = load_model(path, compile=False)
         except Exception as error:
             raise ValueError(f"无法加载模型 {path}，请检查文件及训练环境版本。原因：{error}") from error

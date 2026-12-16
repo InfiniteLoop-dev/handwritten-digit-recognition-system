@@ -2,11 +2,11 @@
 
 Draw a digit or upload an image to see the predicted digit and the probability assigned to each class from 0 to 9. This Python desktop app runs locally using either a convolutional neural network (CNN) or a multilayer perceptron (MLP).
 
-**My role was system integration.** I connected the drawing canvas and image uploads to the models, validated predictions, and integrated local history. My teammates supplied the original preprocessing routine, trained models, and history module.
+**My role was system integration.** I connected the Tkinter interface to the models, added adjustable brush width, undo and keyboard shortcuts, validated predictions, and integrated local history. My teammates supplied the original interface, preprocessing routine, trained models, and history module.
 
-![The app recognizes a drawn 2. The left panel shows the input, the middle panel shows class probabilities, and the right panel lists recent predictions.](docs/preview.png)
+![The app recognizes a drawn 2. The canvas is on the left, probabilities are on the right, and the history table is below.](docs/preview.png)
 
-*The CNN running on a sample drawn with simulated mouse strokes. The desktop interface is in Chinese.*
+*The CNN recognized a 7 and then a 2 drawn with simulated mouse strokes.*
 
 ## Why centering mattered
 
@@ -26,6 +26,8 @@ All three runs used the same 10,000 MNIST test images. I used these results to r
 
 Tested on Windows with 64-bit Python 3.12, Tkinter, and the Microsoft Visual C++ x64 runtime. Both model files are included. Once the dependencies are installed, recognition works offline.
 
+If you received the project as a ZIP, extract it and open PowerShell in the folder containing `main.py`. Start at the `py -3.12` command below.
+
 ```powershell
 git clone https://github.com/InfiniteLoop-dev/handwritten-digit-recognition-system.git
 cd handwritten-digit-recognition-system
@@ -34,9 +36,13 @@ py -3.12 -m venv .venv312
 .\start.cmd
 ```
 
-Draw one digit on the left and click the blue button to recognize it. Below the canvas, the left button opens an image and the middle button clears the drawing. For uploads, use a plain background with space around a single digit. The app does not split multi-digit numbers.
+Adjust **Brush** to set the stroke width. Use **Ctrl+Z** to undo a stroke, **Ctrl+O** to upload, **Enter** to recognize and **Esc** to clear the canvas.
 
-The CNN runs by default. Use `.\start.cmd --model mlp` to try the MLP. The separate `--demo` mode always returns 7 and keeps its history in memory.
+Draw a single digit on the black canvas or click **Upload Image**, then click **Recognize Digit**. Use a plain background with space around the digit. Uploads are limited to 20 megapixels. Drawing over a preview replaces the uploaded image.
+
+After a prediction, the button stays disabled until the input changes. **Clear Canvas** resets the input and probabilities. **Clear History** asks for confirmation before deleting all saved predictions.
+
+The CNN runs by default. Use `.\start.cmd --model mlp` to try the MLP. Use `.\start.cmd --demo` to test the same interface with a fixed prediction of 7 and temporary history. Demo mode uses Tkinter, Pillow and NumPy without loading a trained model.
 
 ## How predictions reach the screen
 
@@ -50,10 +56,11 @@ The CNN runs by default. Use `.\start.cmd --model mlp` to try the MLP. The separ
 .\.venv312\Scripts\python.exe -m unittest -v
 .\.venv312\Scripts\python.exe evaluate.py
 .\.venv312\Scripts\python.exe evaluate.py --uploads
+.\.venv312\Scripts\python.exe evaluate.py --compare --details
 ```
 
-The 36 tests cover prediction validation, real model inference, GUI interactions, and history persistence. GUI tests require a desktop session. Tests use temporary history files.
+The 44 tests cover prediction validation, real model inference, GUI interactions, and history persistence. GUI tests require a desktop session. Tests use temporary history files.
 
-[The evaluation script](evaluate.py) downloads MNIST on first use and compares both models. The default run reproduces the first row of the table. `--uploads` reproduces the last row. The middle row uses `process_canvas(255 - image)` on each original MNIST image, before the ink-centering step.
+[The evaluation script](evaluate.py) downloads MNIST on first use and compares both models. The default run reproduces the first row of the table. `--uploads` reproduces the last row. Use `--compare --details` to reproduce all three rows and print the six confusion matrices. Each row of a matrix represents the true digit and each column represents the predicted digit.
 
 The [training log](training_history.csv) records training and validation metrics for each epoch. The repository includes the two trained models but no training script.

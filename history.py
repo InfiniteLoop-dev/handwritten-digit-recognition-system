@@ -46,6 +46,7 @@ def add_record(digit, confidence):
     try:
         with temp.open('w', encoding='utf-8') as file:
             json.dump(records, file, indent=4, allow_nan=False)
+        # Path.replace API: https://docs.python.org/3/library/pathlib.html#pathlib.Path.replace
         temp.replace(path)
     except OSError:
         try:

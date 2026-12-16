@@ -5,7 +5,6 @@ import tkinter as tk
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,7 +13,8 @@ from PIL import Image, ImageDraw, ImageOps
 
 import history
 import main
-from gui import DigitApp
+from evaluate import confusion_matrix, input_batches
+from gui import DigitRecognitionGUI
 from main import make_recognizer
 from predictor import DigitPredictor, MLP_PATH
 from preprocessing import dataset, preprocess_image, process_canvas
@@ -27,6 +27,21 @@ def seven():
 
 
 class PreprocessingTests(unittest.TestCase):
+    def test_comparison_uses_current_upload_path(self):
+        image = ImageOps.invert(seven().resize((28, 28)))
+        images = np.asarray(image)[None, ...]
+        standard, box, ink = [batch for _, batch in input_batches(images, "compare")]
+        np.testing.assert_allclose(standard[0, :, :, 0], images[0] / 255.0)
+        np.testing.assert_array_equal(box, process_canvas(255 - images[0]))
+        np.testing.assert_array_equal(ink, preprocess_image(image))
+
+    def test_confusion_matrix_counts_repeated_misses_by_true_digit(self):
+        matrix = confusion_matrix([7, 7, 7, 9], [7, 9, 9, 9])
+        self.assertEqual(matrix.trace(), 2)
+        self.assertEqual(matrix[7, 9], 2)
+        self.assertEqual(matrix[9, 7], 0)
+        self.assertEqual(matrix.sum(), 4)
+
     def test_canvas_and_upload(self):
         image = seven()
         original = process_canvas(np.asarray(image))
@@ -116,73 +131,178 @@ class IntegrationTests(unittest.TestCase):
         self.addCleanup(root.destroy)
         return root
 
+    def make_app(self, predict=main.demo_predict):
+        recognize = make_recognizer(predict, history.add_record)
+        return DigitRecognitionGUI(self.make_root(), recognize, history.load_history, history.clear_history)
+
+    def draw_seven(self, app):
+        app.start_drawing(SimpleNamespace(x=78, y=47))
+        for x, y in [(223, 47), (215, 63), (170, 142), (122, 250)]:
+            app.draw_digit(SimpleNamespace(x=x, y=y))
+        app.stop_drawing(None)
+
     def test_demo_does_not_touch_history(self):
         history.add_record(4, 0.85)
         saved = self.history_file.read_bytes()
-        root = self.make_root()
-        with patch.object(tk, "Tk", return_value=root), patch.object(root, "mainloop"), \
-                patch.object(sys, "argv", ["main.py", "--demo"]), \
-                patch.object(history, "load_history") as read:
+        with patch.object(sys, "argv", ["main.py", "--demo"]), \
+                patch("gui.run_app") as run, patch.object(history, "load_history") as read, \
+                patch.object(DigitPredictor, "load") as load:
             main.main()
-            panel, = root.winfo_children()
-            canvas = next(w for w in panel.winfo_children() if isinstance(w, tk.Canvas))
-            records = next(w for w in panel.winfo_children() if isinstance(w, tk.Listbox))
-            controls = next(w for w in panel.winfo_children() if isinstance(w, ttk.Frame))
-            canvas.create_line(20, 20, 50, 50)
-            next(w for w in controls.winfo_children() if w.cget("text") == "识别").invoke()
-            self.assertEqual(records.size(), 1)
+            recognize, load_history, clear_history = run.call_args.args
+            self.assertEqual(recognize.model_name, "DEMO")
+            app = DigitRecognitionGUI(self.make_root(), recognize, load_history, clear_history)
+            self.draw_seven(app)
+            app.submit.invoke()
+            self.assertEqual(app.result_label["text"], "7")
+            self.assertEqual(len(app.history_table.get_children()), 1)
+            self.assertEqual(len(load_history()), 1)
+            with patch("gui.messagebox.askyesno", return_value=True):
+                app.delete_history()
+            self.assertEqual(load_history(), [])
             read.assert_not_called()
+            load.assert_not_called()
         self.assertEqual(self.history_file.read_bytes(), saved)
 
     def test_save_failure_keeps_gui_result_and_previous_history(self):
         history.add_record(3, 0.83)
         original = self.history_file.read_bytes()
-        recognize = make_recognizer(main.demo_predict, history.add_record)
-        app = DigitApp(self.make_root(), recognize, history.load_history, history.clear_history)
-        app.image = seven()
-        with patch.object(Path, "replace", side_effect=PermissionError("read only")):
+        app = self.make_app()
+        self.draw_seven(app)
+        with patch.object(Path, "replace", side_effect=PermissionError("read only")), \
+                patch("gui.messagebox.showwarning") as warning:
             app.submit.invoke()
-        self.assertIn("历史保存失败", app.status.cget("text"))
-        texts = [app.result.itemcget(i, "text") for i in app.result.find_all() if app.result.type(i) == "text"]
-        self.assertIn("置信度  90.00%", texts)
+        warning.assert_called_once()
+        self.assertIn("历史保存失败", warning.call_args.args[1])
+        self.assertEqual(app.confidence_label["text"], "Confidence: 90.00%")
         self.assertEqual(self.history_file.read_bytes(), original)
         self.assertFalse((self.folder / "history.json.tmp").exists())
-        self.assertEqual(len(app.records.get_children()), 1)
+        self.assertEqual(len(app.history_table.get_children()), 1)
+
+    def test_probability_bars_and_new_stroke(self):
+        app = self.make_app()
+        self.draw_seven(app)
+        app.submit.invoke()
+        self.assertEqual(len(app.progress_bars), 10)
+        for i, score in enumerate(main.demo_predict(app.image)["probabilities"]):
+            self.assertAlmostEqual(app.progress_bars[i]["value"], score * 100)
+            self.assertEqual(app.percentage_labels[i]["text"], f"{score:.2%}")
+        app.start_drawing(SimpleNamespace(x=150, y=130))
+        self.assertEqual(app.submit["state"], "normal")
+        self.assertEqual(app.result_label["text"], "-")
+        self.assertTrue(all(bar["value"] == 0 for bar in app.progress_bars))
+        self.assertEqual(len(app.history_table.get_children()), 1)
+
+    def test_brush_and_undo_restore_pixels_and_canvas_items(self):
+        app = self.make_app()
+        self.draw_seven(app)
+        pixels, items = app.image.tobytes(), app.canvas.find_all()
+        app.brush_scale.set(32)
+        self.assertEqual(app.brush_value_label["text"], "32px")
+        app.start_drawing(SimpleNamespace(x=35, y=120))
+        app.draw_digit(SimpleNamespace(x=45, y=140))
+        app.stop_drawing(None)
+        self.assertNotEqual(app.image.tobytes(), pixels)
+        app.undo_button.invoke()
+        self.assertEqual(app.image.tobytes(), pixels)
+        self.assertEqual(app.canvas.find_all(), items)
+        app.undo_button.invoke()
+        self.assertIsNone(app.image.getbbox())
+        self.assertEqual(app.undo_button["state"], "disabled")
+
+    def test_undo_mid_stroke_ignores_remaining_mouse_motion(self):
+        app = self.make_app()
+        app.start_drawing(SimpleNamespace(x=20, y=20))
+        app._on_enter_key(SimpleNamespace(widget=app.canvas))
+        self.assertEqual(history.load_history(), [])
+        app.undo_stroke()
+        for x in (25, 30):
+            app.draw_digit(SimpleNamespace(x=x, y=30))
+        self.assertIsNone(app.image.getbbox())
+        self.assertFalse(app.canvas.find_all())
+
+    def test_history_controls_and_enter_key(self):
+        app = self.make_app()
+        self.assertEqual(app.clear_history_button["state"], "disabled")
+        self.draw_seven(app)
+        for _ in range(2):
+            app._on_enter_key(SimpleNamespace(widget=app.canvas))
+        self.assertEqual(app.history_title_label["text"], "Recognition History (1)")
+        self.assertEqual(app.progress_bars[7]["style"], "Top.Horizontal.TProgressbar")
+        self.assertEqual(app.clear_history_button["state"], "normal")
+        with patch("gui.messagebox.askyesno", return_value=True):
+            app.clear_history_button.invoke()
+        self.assertEqual(app.clear_history_button["state"], "disabled")
+        self.assertEqual(app.result_label["text"], "7")
+
+    def test_upload_transparency_and_cancel(self):
+        app = self.make_app()
+        path = self.folder / "transparent.png"
+        for color in ("black", "white"):
+            image = Image.new("RGBA", seven().size, color)
+            image.putalpha(ImageOps.invert(seven()))
+            image.save(path)
+            with patch("gui.filedialog.askopenfilename", return_value=str(path)):
+                app.upload_image()
+            np.testing.assert_array_equal(preprocess_image(app.uploaded_image), preprocess_image(seven()))
+            previous = app.uploaded_image
+            with patch("gui.filedialog.askopenfilename", return_value=""):
+                app.upload_image()
+            self.assertIs(app.uploaded_image, previous)
+            self.assertIsNotNone(app.photo)
+
+    def test_real_mlp_gui_blank_upload_and_retry(self):
+        app = self.make_app(DigitPredictor.load(MLP_PATH).predict)
+        path = self.folder / "blank.png"
+        Image.new("L", (100, 100), 255).save(path)
+        with patch("gui.filedialog.askopenfilename", return_value=str(path)), \
+                patch("gui.messagebox.showwarning") as warning:
+            app.upload_image()
+            app.submit.invoke()
+            warning.assert_called_once()
+            self.assertIn("空白", warning.call_args.args[1])
+            self.assertEqual(app.submit["state"], "normal")
+            self.assertFalse(self.history_file.exists())
+            seven().save(path)
+            app.upload_image()
+            app.submit.invoke()
+        self.assertEqual(app.result_label["text"], "7")
+        self.assertEqual([r["digit"] for r in history.load_history()], [7])
 
     def test_real_cnn_app(self):
-        predictor = DigitPredictor.load()
-        root = self.make_root()
-        recognize = make_recognizer(predictor.predict, history.add_record)
-        app = DigitApp(root, recognize, history.load_history, history.clear_history)
-        app.submit.invoke()
-        self.assertIn("空白", app.status.cget("text"))
+        app = self.make_app(DigitPredictor.load().predict)
+        with patch("gui.messagebox.showwarning") as warning:
+            app.submit.invoke()
+            warning.assert_called_once()
         self.assertEqual(history.load_history(), [])
 
         path = self.folder / "上传.png"
         with patch("gui.filedialog.askopenfilename", return_value=str(path)):
             path.write_bytes(b"bad image")
-            app.upload()
-            self.assertIn("无法读取", app.status.cget("text"))
+            with patch("gui.messagebox.showerror") as error:
+                app.upload_image()
+                error.assert_called_once()
+            self.assertIsNone(app.uploaded_image)
             ImageOps.invert(seven()).save(path)
-            app.upload()
+            app.upload_image()
             app.submit.invoke()
             app.submit.invoke()
         self.assertEqual([r["digit"] for r in history.load_history()], [7])
 
-        app.begin(SimpleNamespace(x=78, y=47))
-        for x, y in [(223, 47), (215, 63), (170, 142), (122, 250)]:
-            app.draw(SimpleNamespace(x=x, y=y))
+        self.draw_seven(app)
+        self.assertIsNone(app.uploaded_image)
         app.submit.invoke()
-        app.reset()
+        self.assertEqual(app.result_label["text"], "7")
+        app.clear_canvas()
+        self.assertIsNone(app.image.getbbox())
         self.assertEqual([r["digit"] for r in history.load_history()], [7, 7])
-        self.assertEqual(len(app.records.get_children()), 2)
+        self.assertEqual(len(app.history_table.get_children()), 2)
         with patch("gui.messagebox.askyesno", return_value=False):
-            app.clear_records()
+            app.delete_history()
         self.assertEqual(len(history.load_history()), 2)
         with patch("gui.messagebox.askyesno", return_value=True):
-            app.clear_records()
+            app.delete_history()
         self.assertEqual(history.load_history(), [])
-        self.assertFalse(app.records.get_children())
+        self.assertFalse(app.history_table.get_children())
 
 
 if __name__ == "__main__":

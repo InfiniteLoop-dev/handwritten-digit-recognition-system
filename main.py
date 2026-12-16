@@ -7,6 +7,7 @@ from predictor import DigitPredictor, MLP_PATH, demo_predict
 
 
 def make_recognizer(predict, add_record):
+    # Non-blocking lock API: https://docs.python.org/3/library/threading.html#lock-objects
     busy = Lock()
 
     def recognize(image):
@@ -27,69 +28,20 @@ def make_recognizer(predict, add_record):
 
 
 def run_demo():
-    import tkinter as tk
-    from tkinter import ttk
+    from gui import run_app
 
-    root = tk.Tk()
-    root.title("手写数字识别系统 · 模拟模式")
-    panel = ttk.Frame(root, padding=20)
-    panel.pack()
-    ttk.Label(panel, text="模拟模式 · 任意笔迹固定返回 7 · 历史仅本次有效").pack()
-    canvas = tk.Canvas(panel, width=260, height=260, bg="#18233a")
-    canvas.pack(pady=10)
-    status = tk.StringVar(value="按住鼠标左键书写一个数字")
-    scores = tk.StringVar()
-    history = tk.Listbox(panel, height=4, width=42)
+    records = []
 
     def add_record(digit, confidence):
-        time = datetime.now().strftime("%H:%M:%S")
-        history.insert(0, f"{time}       {digit}       {confidence:.1%}")
+        records.insert(0, {
+            "digit": digit,
+            "confidence": confidence,
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        })
 
     recognize = make_recognizer(demo_predict, add_record)
-    points = []
-
-    def draw(event):
-        point = (event.x, event.y)
-        start = points[-1] if points else point
-        canvas.create_line(*start, *point, width=14, fill="white", capstyle=tk.ROUND)
-        points.append(point)
-        submit_button.state(["!disabled"])
-        status.set("点击识别以测试流程")
-        scores.set("")
-
-    def submit():
-        try:
-            result = recognize(canvas.find_all() or None)
-        except ValueError as error:
-            status.set(str(error))
-            return
-        submit_button.state(["disabled"])
-        digit = result["digit"]
-        values = result["probabilities"]
-        status.set(f"模拟结果 {digit}    {values[digit]:.1%}")
-        labels = [f"{i}  {p:.0%}" for i, p in enumerate(values)]
-        scores.set("    ".join(labels[:5]) + "\n" + "    ".join(labels[5:]))
-
-    def clear():
-        canvas.delete("all")
-        points.clear()
-        submit_button.state(["!disabled"])
-        status.set("请重新书写")
-        scores.set("")
-
-    canvas.bind("<Button-1>", draw)
-    canvas.bind("<B1-Motion>", draw)
-    canvas.bind("<ButtonRelease-1>", lambda event: points.clear())
-    buttons = ttk.Frame(panel)
-    buttons.pack()
-    submit_button = ttk.Button(buttons, text="识别", command=submit)
-    submit_button.pack(side="left")
-    ttk.Button(buttons, text="清空画板", command=clear).pack(side="left")
-    ttk.Label(panel, textvariable=status).pack(pady=6)
-    ttk.Label(panel, textvariable=scores, width=44, anchor="center").pack()
-    ttk.Label(panel, text="本次模拟记录").pack(pady=5)
-    history.pack()
-    root.mainloop()
+    recognize.model_name = "DEMO"
+    run_app(recognize, records.copy, records.clear)
 
 
 def main():
@@ -98,11 +50,10 @@ def main():
     mode.add_argument("--demo", action="store_true", help="使用固定概率测试交互")
     mode.add_argument("--model", choices=("cnn", "mlp"), default="cnn", help="选择识别模型，默认 CNN")
     args = parser.parse_args()
-    if args.demo:
-        run_demo()
-        return
-
     try:
+        if args.demo:
+            run_demo()
+            return
         predictor = DigitPredictor.load() if args.model == "cnn" else DigitPredictor.load(MLP_PATH)
         from gui import run_app
         from history import add_record, load_history, clear_history

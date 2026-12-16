@@ -6,6 +6,9 @@ from PIL import Image, ImageOps, ImageStat
 
 
 def normalize_mnist(images):
+    # MNIST layout and pixel scaling references checked for this project:
+    # https://keras.io/api/datasets/mnist/
+    # https://www.tensorflow.org/tutorials/quickstart/beginner
     return images.reshape(-1, 28, 28, 1).astype("float32") / 255.0
 
 
@@ -40,6 +43,7 @@ def process_canvas(arr):
 
 def prepare_image(image):
     """Orient the image and composite transparent ink on a contrasting background."""
+    # Orientation API: https://pillow.readthedocs.io/en/stable/reference/ImageOps.html
     if not isinstance(image, Image.Image) or min(image.size) == 0:
         raise ValueError("请输入有效的图片。")
     image = ImageOps.exif_transpose(image)
@@ -56,6 +60,7 @@ def prepare_image(image):
 
 def center_ink(batch):
     """Shift ink toward the MNIST center, without wrapping or clipping strokes."""
+    # Weighted mean API: https://numpy.org/doc/stable/reference/generated/numpy.average.html
     pixels = batch[0, :, :, 0]
     shifts = []
     for weights in (pixels.sum(axis=1), pixels.sum(axis=0)):
