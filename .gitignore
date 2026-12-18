@@ -25,6 +25,7 @@ Desktop.ini
 htmlcov/
 build/
 dist/
+/runs/
 *.egg-info/
 .ipynb_checkpoints/
 

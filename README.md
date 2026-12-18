@@ -59,8 +59,21 @@ The CNN runs by default. Use `.\start.cmd --model mlp` to try the MLP. Use `.\st
 .\.venv312\Scripts\python.exe evaluate.py --compare --details
 ```
 
-The 44 tests cover prediction validation, real model inference, GUI interactions, and history persistence. GUI tests require a desktop session. Tests use temporary history files.
+The 49 tests cover prediction validation, real model inference, GUI interactions, history persistence and the training pipeline. GUI tests require a desktop session. Tests use temporary history files.
 
 [The evaluation script](evaluate.py) downloads MNIST on first use and compares both models. The default run reproduces the first row of the table. `--uploads` reproduces the last row. Use `--compare --details` to reproduce all three rows and print the six confusion matrices. Each row of a matrix represents the true digit and each column represents the predicted digit.
 
-The [training log](training_history.csv) records training and validation metrics for each epoch. The repository includes the two trained models but no training script.
+## Train new models
+
+The application uses the two included models. To run the training pipeline separately, open PowerShell in the project directory. The first run needs network access if MNIST is not already cached.
+
+```powershell
+.\.venv312\Scripts\python.exe train.py --smoke
+.\.venv312\Scripts\python.exe train.py
+```
+
+Choose `--smoke` for a one-epoch check using 1,280 development images and 256 test images. Omit it for the full experiment. Each run creates a new subdirectory under `runs/` containing two Keras models and a CSV log. The application continues to use the original files alongside `main.py`.
+
+[Model definitions](model.py) and the [training script](train.py) compare two CNNs and an MLP. Each model starts with seed 42 and uses Adam, sparse categorical cross-entropy, batches of 128 and five epochs. The last 6,000 of 60,000 development images form the validation split. The CNN with higher final validation accuracy wins, with ties going to the smaller model. The 10,000 test images are evaluated after selection.
+
+The supplied [training log](training_history.csv) records final validation accuracy of 98.77% for CNN_16, 98.55% for CNN_32 and 97.38% for the MLP. CNN_16 is the selected CNN. The `fit_seconds` field repeats the total training duration of each model on all five rows. Exact scores and timings can vary between runs.
